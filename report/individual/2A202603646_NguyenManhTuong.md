@@ -183,4 +183,4 @@ Mô hình chạy CPU theo `perc3d/predict.py → huggingface`, pipeline dùng `d
 
 ## Dùng AI
 
-Tôi dùng Claude (Opus) để lập kế hoạch, review code và đối chiếu số; dùng Codex (gpt-6.1-sol) viết code 9 TODO và bản nháp báo cáo. Tôi đã chạy test (17/17 PASS), chạy `run_all.py all`, đối chiếu mọi số trong báo cáo với file kết quả bằng script, và chạy `verify.py --rerun` (mọi mục PASS) trước khi nộp. Tiêu chí chọn cấu hình LiDAR (an toàn vật thấp, chỉ dùng seed 0–4) do tôi quyết định.
+Dùng Claude và Codex để hỗ trợ viết code các TODO, soạn nháp báo cáo và đối chiếu số liệu.
