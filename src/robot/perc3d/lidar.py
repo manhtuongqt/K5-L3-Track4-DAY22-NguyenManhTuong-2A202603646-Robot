@@ -24,7 +24,56 @@ def ground_plane(points, seed=0, threshold=0.15, iterations=100, max_tilt=0.35):
     Raises ValueError for < 3 finite points, bad settings, or when no valid plane was found.
     """
     # TODO 5: write your code here (see README).
-    raise NotImplementedError("TODO 5")
+    # Kiểm tra đầu vào, bỏ hàng XYZ không hữu hạn khi khớp.
+    pts = np.asarray(points, float)
+    if pts.ndim != 2 or pts.shape[1] < 3:
+        raise ValueError("points must have shape (N, >=3)")
+    xyz = pts[:, :3]
+    finite = np.isfinite(xyz).all(axis=1)
+    if (finite.sum() < 3 or threshold <= 0 or iterations < 1
+            or not 0 < max_tilt <= np.pi / 2):
+        raise ValueError("too few finite points or invalid RANSAC settings")
+    P = xyz[finite]
+    rng = np.random.default_rng(seed)
+    min_nz = np.cos(max_tilt)
+    best_plane, best_count = None, -1
+    # Mỗi vòng dựng mặt phẳng từ ba điểm khác nhau.
+    for _ in range(iterations):
+        p0, p1, p2 = P[rng.choice(len(P), 3, replace=False)]
+        n = np.cross(p1 - p0, p2 - p0)
+        norm = np.linalg.norm(n)
+        if norm < 1e-9:
+            continue
+        n /= norm
+        if n[2] < 0:
+            n = -n
+        if n[2] < min_nz:
+            continue
+        d = -n @ p0
+        inliers = np.abs(P @ n + d) <= threshold
+        count = int(inliers.sum())
+        # Chỉ thay khi tốt hơn, giữ vòng đầu nếu hòa.
+        if count > best_count:
+            best_plane = np.r_[n, d]
+            best_inliers = inliers
+            best_count = count
+    if best_plane is None:
+        raise ValueError("no valid ground plane found")
+    # Khớp lại bằng SVD, chỉ nhận nếu độ nghiêng còn hợp lệ.
+    inlier_points = P[best_inliers]
+    c = inlier_points.mean(axis=0)
+    _, _, vt = np.linalg.svd(inlier_points - c, full_matrices=False)
+    n2 = vt[-1]
+    if n2[2] < 0:
+        n2 = -n2
+    d2 = -n2 @ c
+    if n2[2] >= min_nz:
+        best_plane = np.r_[n2, d2]
+        best_inliers = np.abs(P @ n2 + d2) <= threshold
+    # Khôi phục mask theo N hàng ban đầu, hàng lỗi giữ False.
+    mask = np.zeros(len(pts), dtype=bool)
+    mask[finite] = best_inliers
+    return best_plane, mask
 
 
 def dbscan(points, eps=0.6, min_points=5):
@@ -77,7 +126,17 @@ def cluster_boxes(points, labels):
     Boxes are ordered by increasing label; returns a list of 7-float lists.
     """
     # TODO 6: write your code here (see README).
-    raise NotImplementedError("TODO 6")
+    points, labels = np.asarray(points, float), np.asarray(labels)
+    boxes = []
+    # Duyệt nhãn tăng dần và bỏ nhiễu DBSCAN.
+    for label in sorted(np.unique(labels)):
+        if label == -1:
+            continue
+        cluster = points[labels == label, :3]
+        lo, hi = cluster.min(axis=0), cluster.max(axis=0)
+        # Tâm là trung điểm hai góc; kích thước là hiệu hai góc.
+        boxes.append([float(v) for v in np.r_[(lo + hi) / 2, hi - lo, 0.0]])
+    return boxes
 
 
 def match(scores, threshold):
@@ -148,7 +207,19 @@ def evaluate_boxes(pred, truth, iou_threshold=0.3):
     Returns dict tp, fp, fn, precision, recall, mean_iou (mean IoU of matched pairs, 0.0 if none).
     """
     # TODO 7: write your code here (see README).
-    raise NotImplementedError("TODO 7")
+    # Hàng là GT, cột là dự đoán; giữ đúng shape khi rỗng.
+    n_truth, n_pred = len(truth), len(pred)
+    scores = np.zeros((n_truth, n_pred), dtype=float)
+    for i, gt_box in enumerate(truth):
+        for j, pred_box in enumerate(pred):
+            scores[i, j] = bev_iou(gt_box, pred_box)
+    # Ghép một-một rồi đếm đúng, thừa và thiếu.
+    pairs = match(scores, iou_threshold)
+    tp = len(pairs)
+    return {"tp": tp, "fp": n_pred - tp, "fn": n_truth - tp,
+            "precision": float(tp / n_pred) if n_pred else 0.0,
+            "recall": float(tp / n_truth) if n_truth else 0.0,
+            "mean_iou": float(np.mean([scores[i, j] for i, j in pairs])) if pairs else 0.0}
 
 
 def detect(points, seed=0, threshold=0.15, eps=0.6, min_points=5, max_range=40.0, ground="ransac"):

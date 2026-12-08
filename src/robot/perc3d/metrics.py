@@ -25,7 +25,30 @@ def depth_metrics(pred, gt, median_scaling=True, min_depth=MIN_DEPTH, max_depth=
     Raises ValueError for shape mismatch, no valid pixel, or non-finite pred on a valid pixel.
     """
     # TODO 3: write your code here (see README).
-    raise NotImplementedError("TODO 3")
+    # Kiểm tra kích thước và chỉ chấm trên GT hợp lệ.
+    pred, gt = np.asarray(pred, float), np.asarray(gt, float)
+    if pred.shape != gt.shape:
+        raise ValueError("pred and gt must have the same shape")
+    mask = valid_mask(gt, min_depth, max_depth)
+    if not mask.any():
+        raise ValueError("no valid GT pixel")
+    p, g = pred[mask], gt[mask]
+    if not np.isfinite(p).all():
+        raise ValueError("non-finite prediction on a valid GT pixel")
+    # Kẹp dưới, căn median rồi kẹp lại theo giao thức KITTI.
+    p = np.maximum(p, min_depth)
+    scale = float(np.median(g) / np.median(p)) if median_scaling else 1.0
+    p = np.clip(p * scale, min_depth, max_depth)
+    error = p - g
+    ratio = np.maximum(p / g, g / p)
+    # Đổi các thống kê sang float/int Python.
+    return {"abs_rel": float(np.mean(np.abs(error) / g)),
+            "sq_rel": float(np.mean(error ** 2 / g)),
+            "rmse": float(np.sqrt(np.mean(error ** 2))),
+            "delta1": float(np.mean(ratio < 1.25)),
+            "delta2": float(np.mean(ratio < 1.25 ** 2)),
+            "delta3": float(np.mean(ratio < 1.25 ** 3)),
+            "scale": scale, "pixels": int(mask.sum())}
 
 
 def fit_scale_shift(pred, gt, space="depth", min_depth=MIN_DEPTH, max_depth=MAX_DEPTH):
@@ -40,7 +63,28 @@ def fit_scale_shift(pred, gt, space="depth", min_depth=MIN_DEPTH, max_depth=MAX_
     Raises ValueError for an unknown space or no valid pixel.
     """
     # TODO 4: write your code here (see README).
-    raise NotImplementedError("TODO 4")
+    # Chọn không gian khớp và các pixel có đủ dữ liệu.
+    if space not in {"depth", "disparity"}:
+        raise ValueError("space must be 'depth' or 'disparity'")
+    pred, gt = np.asarray(pred, float), np.asarray(gt, float)
+    mask = valid_mask(gt, min_depth, max_depth) & np.isfinite(pred)
+    if not mask.any():
+        raise ValueError("no valid pixel for alignment")
+    x = pred[mask]
+    target = gt[mask] if space == "depth" else 1 / gt[mask]
+    # Pred hằng không xác định riêng s và t: cố định s = 1.
+    if np.ptp(x) == 0:
+        s, t = 1.0, float(np.mean(target - x))
+    else:
+        design = np.column_stack((x, np.ones_like(x)))
+        s, t = np.linalg.lstsq(design, target, rcond=None)[0]
+    # Áp dụng phép căn lên toàn ảnh và trả về depth.
+    if space == "depth":
+        aligned = np.clip(s * pred + t, min_depth, max_depth)
+    else:
+        disp = np.clip(s * pred + t, 1 / max_depth, 1 / min_depth)
+        aligned = 1 / disp
+    return aligned, float(s), float(t)
 
 
 def evaluate_all(pred, gt, kind):
@@ -74,4 +118,18 @@ def xyz_error(pred, gt, K, min_depth=MIN_DEPTH, max_depth=MAX_DEPTH):
     mismatch or when no pixel can be scored.
     """
     # TODO 8: write your code here (see README).
-    raise NotImplementedError("TODO 8")
+    # Chỉ đo ở pixel GT hợp lệ có dự đoán hữu hạn.
+    pred, gt = np.asarray(pred, float), np.asarray(gt, float)
+    if pred.shape != gt.shape:
+        raise ValueError("pred and gt must have the same shape")
+    mask = valid_mask(gt, min_depth, max_depth) & np.isfinite(pred)
+    if not mask.any():
+        raise ValueError("no valid pixel for XYZ error")
+    # Sai số 3D bằng sai số depth nhân độ dài tia camera.
+    v, u = np.nonzero(mask)
+    ray = np.sqrt(((u - K[0, 2]) / K[0, 0]) ** 2
+                  + ((v - K[1, 2]) / K[1, 1]) ** 2 + 1)
+    err = np.abs(pred[mask] - gt[mask]) * ray
+    return {"xyz_median_m": float(np.median(err)),
+            "xyz_p95_m": float(np.percentile(err, 95)),
+            "pixels": int(mask.sum())}
